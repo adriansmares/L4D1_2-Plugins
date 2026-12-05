@@ -10,29 +10,7 @@
 #include <sdktools>
 #include <left4dhooks>
 #include <multicolors>
-#define PLUGIN_VERSION "2.6-2025/2/12"
-
-
-// For cvars
-ConVar g_hAfkWarnSpecTime, g_hAfkSpecTime, g_hAfkWarnKickTime, g_hAfkKickTime,
- 	g_hAfkCheckInterval, g_hAfkKickEnabled, g_hAfkSaferoomIgnore, 
-	g_hImmuneAccess, g_hSayResetTime, g_hSpecAfkMsgEnable;
-
-int afkWarnSpecTime, afkSpecTime, afkWarnKickTime, 
-	afkKickTime, afkCheckInterval;
-bool afkKickEnabled, bAfkSaferoomIgnore, g_bSayResetTime, g_bSpecAfkMsgEnable;
-
-
-// work variables
-int afkPlayerTimeLeftWarn[MAXPLAYERS + 1];
-int afkPlayerTimeLeftAction[MAXPLAYERS + 1];
-float afkPlayerLastPos[MAXPLAYERS + 1][3];
-float afkPlayerLastEyes[MAXPLAYERS + 1][3];
-bool g_bLeftSafeRoom;
-bool L4D2Version;
-char g_sAccesslvl[AdminFlags_TOTAL];
-int g_iPlayerSpawn, g_iRoundStart;
-Handle PlayerLeftStartTimer, afkCheckThreadTimer;
+#define PLUGIN_VERSION "2.7-2026/12/5"
 
 public Plugin myinfo = 
 {
@@ -43,15 +21,15 @@ public Plugin myinfo =
 	url = "https://steamcommunity.com/profiles/76561198026784913/"
 }
 
-bool g_bLate;
+bool g_bLate, g_bL4D2Version;
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max) 
 {
 	// Checks to see if the game is a L4D game. If it is, check if its the sequel. L4DVersion is L4D if false, L4D2 if true.
 	EngineVersion test = GetEngineVersion();
 	if( test == Engine_Left4Dead)
-		L4D2Version = false;
+		g_bL4D2Version = false;
 	else if (test == Engine_Left4Dead2 )
-		L4D2Version = true;
+		g_bL4D2Version = true;
 	else
 	{
 		strcopy(error, err_max, "Plugin only supports Left 4 Dead 1 & 2.");
@@ -61,6 +39,26 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 	g_bLate = late;
 	return APLRes_Success;
 }
+
+// For cvars
+ConVar g_hAfkWarnSpecTime, g_hAfkSpecTime, g_hAfkWarnKickTime, g_hAfkKickTime,
+ 	g_hAfkCheckInterval, g_hAfkKickEnabled, g_hAfkSaferoomIgnore, 
+	g_hImmuneAccess, g_hSayResetTime, g_hMoveDistance, g_hSpecAfkMsgEnable;
+
+int afkWarnSpecTime, afkSpecTime, afkWarnKickTime, 
+	afkKickTime, afkCheckInterval;
+bool afkKickEnabled, bAfkSaferoomIgnore, g_bSayResetTime, g_bSpecAfkMsgEnable;
+float g_fMoveDistance;
+
+// work variables
+int afkPlayerTimeLeftWarn[MAXPLAYERS + 1];
+int afkPlayerTimeLeftAction[MAXPLAYERS + 1];
+float afkPlayerLastPos[MAXPLAYERS + 1][3];
+float afkPlayerLastEyes[MAXPLAYERS + 1][3];
+bool g_bLeftSafeRoom;
+char g_sAccesslvl[AdminFlags_TOTAL];
+int g_iPlayerSpawn, g_iRoundStart;
+Handle afkCheckThreadTimer;
 
 public void OnPluginStart()
 {
@@ -91,16 +89,17 @@ public void OnPluginStart()
 	HookEvent("map_transition", 		Event_RoundEnd,		EventHookMode_PostNoCopy);
 	HookEvent("player_spawn",			Event_PlayerSpawn,	EventHookMode_PostNoCopy);
 
-	g_hAfkWarnSpecTime 		= CreateConVar("l4d_specafk_warnspectime", 			"20", "Warn time before spec", FCVAR_NOTIFY, true, 0.0);
-	g_hAfkSpecTime 			= CreateConVar("l4d_specafk_spectime", 				"15", "time before spec (after warn)", FCVAR_NOTIFY, true, 0.0);
-	g_hAfkWarnKickTime	 	= CreateConVar("l4d_specafk_warnkicktime", 			"60", "Warn time before kick (while already on spec)", FCVAR_NOTIFY, true, 0.0);
-	g_hAfkKickTime 			= CreateConVar("l4d_specafk_kicktime", 				"30", "time before kick (while already on spec after warn)", FCVAR_NOTIFY, true, 0.0);
-	g_hAfkCheckInterval 	= CreateConVar("l4d_specafk_checkinteral", 			"1", "Check/warn time interval", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	g_hAfkKickEnabled 		= CreateConVar("l4d_specafk_kickenabled", 			"1", "If 1, kick enabled on afk while on spec", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	g_hAfkSaferoomIgnore 	= CreateConVar("l4d_specafk_saferoom_ignore", 		"0", "If 1, player will still be forced to spectate and kicked whether surviros leave saferoom or not.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	g_hImmuneAccess 		= CreateConVar("l4d_specafk_immune_access_flag", 	"z", "Players with these flags have immune to be kicked while spec. (Empty = Everyone, -1: Nobody)", FCVAR_NOTIFY);
-	g_hSayResetTime 		= CreateConVar("l4d_specafk_say_reset", 			"1", "If 1, Reset time when player types words in chatbox.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	g_hSpecAfkMsgEnable 	= CreateConVar("l4d_specafk_join_hint_msg", 		"1", "If 1, Display \"You're spectating. Join any team to play.\" message to afk spectator", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_hAfkWarnSpecTime 		= CreateConVar("l4d_specafk_warnspectime", 			"20", 	"AFK detection: A warning prompt appears after X seconds before moving the player to spectator.", FCVAR_NOTIFY, true, 0.0);
+	g_hAfkSpecTime 			= CreateConVar("l4d_specafk_spectime", 				"15", 	"The player is forced into spectator X seconds later if they remain AFK (after warn)", FCVAR_NOTIFY, true, 0.0);
+	g_hAfkWarnKickTime	 	= CreateConVar("l4d_specafk_warnkicktime", 			"60", 	"AFK detection: A warning prompt appears after X seconds before kicking the spectator.", FCVAR_NOTIFY, true, 0.0);
+	g_hAfkKickTime 			= CreateConVar("l4d_specafk_kicktime", 				"30", 	"The player is kicked X seconds later if they remain AFK (after warn)", FCVAR_NOTIFY, true, 0.0);
+	g_hAfkCheckInterval 	= CreateConVar("l4d_specafk_checkinterval", 		"1", 	"Check AFK/Warn time interval", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_hAfkKickEnabled 		= CreateConVar("l4d_specafk_kickenabled", 			"1", 	"If 1, kick enabled on afk while on spec", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_hAfkSaferoomIgnore 	= CreateConVar("l4d_specafk_saferoom_ignore", 		"0", 	"If 1, player will still be forced to spectate and kicked whether surviros leave saferoom or not.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_hImmuneAccess 		= CreateConVar("l4d_specafk_immune_access_flag", 	"z", 	"Players with these flags have immune to be kicked while spec. (Empty = Everyone, -1: Nobody)", FCVAR_NOTIFY);
+	g_hSayResetTime 		= CreateConVar("l4d_specafk_say_reset", 			"1", 	"If 1, Reset detection timer when the player types words in chatbox.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_hMoveDistance 		= CreateConVar("l4d_specafk_move_distance", 		"80.0", "Minimum distance a player must move to reset the AFK timer. (Every _specafk_checkinterval interval)", FCVAR_NOTIFY, true, 0.0);
+	g_hSpecAfkMsgEnable 	= CreateConVar("l4d_specafk_join_hint_msg", 		"1", 	"If 1, Display \"You're spectating. Join any team to play.\" message to afk spectator", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 	CreateConVar("l4d_specafk_version", PLUGIN_VERSION, "Version of L4D VS Auto spectate on AFK", FCVAR_DONTRECORD|FCVAR_NOTIFY);
 	AutoExecConfig(true, "L4DVSAutoSpectateOnAFK");
 	
@@ -115,6 +114,7 @@ public void OnPluginStart()
 	g_hAfkSaferoomIgnore.AddChangeHook(ConVarChanged);
 	g_hImmuneAccess.AddChangeHook(ConVarChanged);
 	g_hSayResetTime.AddChangeHook(ConVarChanged);
+	g_hMoveDistance.AddChangeHook(ConVarChanged);
 	g_hSpecAfkMsgEnable.AddChangeHook(ConVarChanged);
 
 	if(g_bLate)
@@ -139,9 +139,8 @@ void ReadCvars()
 	afkCheckInterval = g_hAfkCheckInterval.IntValue;
 	afkKickEnabled = g_hAfkKickEnabled.BoolValue;
 	bAfkSaferoomIgnore = g_hAfkSaferoomIgnore.BoolValue;
-
 	g_hImmuneAccess.GetString(g_sAccesslvl,sizeof(g_sAccesslvl));
-
+	g_fMoveDistance = g_hMoveDistance.FloatValue;
 	g_bSayResetTime = g_hSayResetTime.BoolValue;
 	g_bSpecAfkMsgEnable = g_hSpecAfkMsgEnable.BoolValue;
 }
@@ -244,9 +243,6 @@ Action tmrStart(Handle timer)
 			afkPlayerTimeLeftAction[client] = afkSpecTime;
 		}
 	}
-
-	delete PlayerLeftStartTimer;
-	PlayerLeftStartTimer = CreateTimer(1.0, PlayerLeftStart, _, TIMER_REPEAT);
 
 	delete afkCheckThreadTimer;
 	afkCheckThreadTimer = CreateTimer(float(afkCheckInterval), afkCheckThread, _, TIMER_REPEAT);
@@ -374,7 +370,7 @@ Action afkCheckThread(Handle timer)
 					
 					isAFK = true;
 					
-					if(GetVectorDistance(pos, afkPlayerLastPos[i]) > 80.0)
+					if(GetVectorDistance(pos, afkPlayerLastPos[i]) > g_fMoveDistance)
 					{
 						isAFK = false;
 					}
@@ -392,7 +388,7 @@ Action afkCheckThread(Handle timer)
 					if (isAFK)
 					{
 						// if the player is not trapped (incapacitated, pounced, etc)
-						if (GetInfectedAttacker(i) == -1)
+						if (my_GetInfectedAttacker(i) > 0)
 						{
 							// If player has not been warned ...
 							if (afkPlayerTimeLeftWarn[i] > 0) // warn time ...
@@ -520,56 +516,27 @@ void afkKickClient (int client)
 	CPrintToChatAll("%t", "have been kicked from server due to inactivity", client);
 }
 
-Action PlayerLeftStart(Handle Timer)
+public void L4D_OnFirstSurvivorLeftSafeArea_Post(int client)
 {
-	if (L4D_HasAnySurvivorLeftSafeArea())
-	{
-		g_bLeftSafeRoom = true;
-		PlayerLeftStartTimer = null;
-		return Plugin_Stop;
-	}
-
-	return Plugin_Continue;
+	g_bLeftSafeRoom = true;
 }
 
-int GetInfectedAttacker(int client)
+int my_GetInfectedAttacker(int client)
 {
-	int attacker;
+	int attacker = L4D_GetPinnedInfected(client);
 
-	if(L4D2Version)
-	{
-		/* Charger */
-		attacker = GetEntPropEnt(client, Prop_Send, "m_pummelAttacker");
-		if (attacker > 0)
-		{
-			return attacker;
-		}
-
-		attacker = GetEntPropEnt(client, Prop_Send, "m_carryAttacker");
-		if (attacker > 0)
-		{
-			return attacker;
-		}
-		/* Jockey */
-		attacker = GetEntPropEnt(client, Prop_Send, "m_jockeyAttacker");
-		if (attacker > 0)
-		{
-			return attacker;
-		}
-	}
-
-	/* Hunter */
-	attacker = GetEntPropEnt(client, Prop_Send, "m_pounceAttacker");
-	if (attacker > 0)
+	if(attacker > 0)
 	{
 		return attacker;
 	}
 
-	/* Smoker */
-	attacker = GetEntPropEnt(client, Prop_Send, "m_tongueOwner");
-	if (attacker > 0)
+	if(g_bL4D2Version)
 	{
-		return attacker;
+		attacker = L4D2_GetQueuedPummelAttacker(client);
+		if(attacker > 0)
+		{
+			return attacker;
+		}
 	}
 
 	return -1;
@@ -583,6 +550,5 @@ void ResetPlugin()
 
 void ResetTimer()
 {
-	delete PlayerLeftStartTimer;
 	delete afkCheckThreadTimer;
 }
